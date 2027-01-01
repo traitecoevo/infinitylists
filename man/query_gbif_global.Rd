@@ -4,7 +4,13 @@
 \alias{query_gbif_global}
 \title{Generate galah query for Global GBIF Node}
 \usage{
-query_gbif_global(taxon, min_year, max_year, country_code = NULL)
+query_gbif_global(
+  taxon,
+  min_year,
+  max_year,
+  country_code = NULL,
+  taxon_key = gbif_taxon_key(taxon)
+)
 }
 \arguments{
 \item{taxon}{character, genus/family/kingdom}
@@ -14,6 +20,9 @@ query_gbif_global(taxon, min_year, max_year, country_code = NULL)
 \item{max_year}{numeric, year cut off for query, only records where year <= max_year will be included}
 
 \item{country_code}{character, code for country}
+
+\item{taxon_key}{character, GBIF key of the taxon. Looked up from \code{taxon} by
+default; supply it to save repeating the lookup.}
 }
 \description{
 Generate galah query for Global GBIF Node
