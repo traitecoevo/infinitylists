@@ -22,7 +22,7 @@ Imports:
     DT,
     dplyr,
     data.table,
-    galah,
+    galah (>= 2.4.0),
     httr,
     janitor,
     jsonlite,

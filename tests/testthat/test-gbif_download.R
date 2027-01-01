@@ -34,3 +34,34 @@ test_that("a single year over the limit gets a chunk of its own", {
   ranges <- vapply(chunks, function(x) paste(x$from, x$to, sep = "-"), "")
   expect_identical(ranges, c("2020-2021", "2022-2022", "2023-2023"))
 })
+
+# Stands in for galah::search_taxa(): `hits` maps a rank ("any" = name only) to
+# the key of an exact match; anything else matches Animalia, as GBIF does.
+fake_search <- function(name, hits) {
+  function(query) {
+    rank <- if (is.data.frame(query)) names(query) else "any"
+    if (rank %in% names(hits)) {
+      data.frame(taxon_key = hits[[rank]], canonical_name = name, match_type = "EXACT")
+    } else {
+      data.frame(taxon_key = "N", canonical_name = "Animalia", match_type = "HIGHERRANK")
+    }
+  }
+}
+
+test_that("gbif_taxon_key uses an exact match on the name", {
+  expect_identical(
+    gbif_taxon_key("Arachnida", fake_search("Arachnida", list(any = "CCQKT"))),
+    "CCQKT")
+})
+
+test_that("gbif_taxon_key searches by rank when the name is ambiguous", {
+  expect_identical(
+    gbif_taxon_key("Squamata", fake_search("Squamata", list(order = "45C"))), "45C")
+})
+
+test_that("gbif_taxon_key never falls back to a higher taxon", {
+  expect_error(gbif_taxon_key("Nonsense", fake_search("Nonsense", list())), "no exact match")
+  expect_error(
+    gbif_taxon_key("Twice", fake_search("Twice", list(order = "A1", genus = "B2"))),
+    "several exact matches")
+})

@@ -40,12 +40,19 @@ download_gbif_obs <- function(taxon,
 #' @param min_year numeric, year cut off for query, only records where year >= min_year will be included 
 #' @param max_year numeric, year cut off for query, only records where year <= max_year will be included 
 #' @param country_code character, code for country
+#' @param taxon_key character, GBIF key of the taxon. Looked up from `taxon` by
+#'   default; supply it to save repeating the lookup.
 #' @export
 
 query_gbif_global <- function(taxon,
                               min_year,
                               max_year,
-                              country_code = NULL){
+                              country_code = NULL,
+                              taxon_key = gbif_taxon_key(taxon)){
+  # Filter on the key rather than using galah_identify(), which accepts
+  # whatever GBIF matches the name to, even a whole kingdom.
+  force(taxon_key)
+
   # GBIF's key is HAS_GEOSPATIAL_ISSUE, but galah >= 2.2 lists the field as
   # hasGeospatialIssues (which GBIF rejects), so its field check refuses
   # hasGeospatialIssue. download_gbif_obs() turns that check off while it
@@ -54,15 +61,15 @@ query_gbif_global <- function(taxon,
   # recognise a request stored in a variable and returns bare filters.
   if (is.null(country_code)) {
     query <- galah::galah_call() |>
-      galah::galah_identify(taxon) |>
       galah::galah_filter(
+        taxonKey == taxon_key,
         hasGeospatialIssue == "false",
         year >= min_year,
         year <= max_year)
   } else {
     query <- galah::galah_call() |>
-      galah::galah_identify(taxon) |>
       galah::galah_filter(
+        taxonKey == taxon_key,
         country == country_code,
         hasGeospatialIssue == "false",
         year >= min_year,
@@ -71,13 +78,50 @@ query_gbif_global <- function(taxon,
   return(query)
 }
 
+#' Look up the GBIF key for a taxon name
+#'
+#' When a name has several equally good matches, GBIF returns a higher taxon
+#' instead: "Squamata" is both an order and a subgenus of flies in the
+#' Catalogue of Life, so it matches Animalia. In that case, search again one
+#' rank at a time, and stop unless exactly one taxon has the name.
+#'
+#' @param search function returning galah's match for a name, or for a
+#'   one-row data frame whose column is a rank
+#' @noRd
+#' @keywords internal
+gbif_taxon_key <- function(taxon, search = galah::search_taxa) {
+  exact_key <- function(query) {
+    found <- search(query)
+    ok <- all(c("taxon_key", "match_type", "canonical_name") %in% names(found)) &&
+      nrow(found) == 1 &&
+      found$match_type %in% "EXACT" &&
+      tolower(found$canonical_name) %in% tolower(taxon)
+    if (ok) as.character(found$taxon_key) else character()
+  }
+
+  key <- exact_key(taxon)
+  if (length(key) == 1) return(key)
+
+  ranks <- c("kingdom", "phylum", "class", "order", "family", "genus")
+  keys <- unique(unlist(lapply(ranks, function(rank) {
+    exact_key(stats::setNames(data.frame(taxon), rank))
+  })))
+  if (length(keys) != 1) {
+    stop(sprintf("GBIF has %s for '%s'; refusing to download a different taxon",
+                 if (length(keys) == 0) "no exact match" else "several exact matches",
+                 taxon), call. = FALSE)
+  }
+  keys
+}
+
 #' Download GBIF data and save as output
 #' @noRd
 #' @keywords internal
 retrieve_gbif_data_by_year_range <- function(taxon, min_year, max_year, country_code= NULL, 
-                                             save_raw_data = FALSE, output_dir){
+                                             save_raw_data = FALSE, output_dir,
+                                             taxon_key = gbif_taxon_key(taxon)){
   
-  download <- query_gbif_global(taxon, min_year, max_year, country_code)  |> 
+  download <- query_gbif_global(taxon, min_year, max_year, country_code, taxon_key)  |> 
     galah::atlas_occurrences()
   
   # Save download (optional)
@@ -131,7 +175,10 @@ retrieve_gbif_data <- function(taxon, min_year, max_year,
                                max_records = 1000000,
                                min_fraction = 0.95){
 
-  n_obs <- query_gbif_global(taxon, min_year, max_year, country_code) |>
+  taxon_key <- gbif_taxon_key(taxon)
+  message(sprintf("GBIF taxon key for %s: %s", taxon, taxon_key))
+
+  n_obs <- query_gbif_global(taxon, min_year, max_year, country_code, taxon_key) |>
     galah::atlas_counts() |>
     dplyr::pull(count)
 
@@ -139,7 +186,7 @@ retrieve_gbif_data <- function(taxon, min_year, max_year,
   # most 10 years from a grouped GBIF count, so chunk_years() would miss
   # years here.)
   count_years <- function(from, to) {
-    query_gbif_global(taxon, from, to, country_code) |>
+    query_gbif_global(taxon, from, to, country_code, taxon_key) |>
       galah::atlas_counts() |>
       dplyr::pull(count)
   }
@@ -154,7 +201,7 @@ retrieve_gbif_data <- function(taxon, min_year, max_year,
     download <- with_retries(function() {
       d <- retrieve_gbif_data_by_year_range(taxon, chunk$from, chunk$to,
                                             country_code, save_raw_data,
-                                            output_dir)
+                                            output_dir, taxon_key)
       # A truncated download would otherwise go unnoticed.
       if (nrow(d) < min_fraction * chunk$count) {
         stop(sprintf("got %s records, expected about %s",
